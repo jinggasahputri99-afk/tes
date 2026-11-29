@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FitKos – Cari kos dekat kampus</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="nav"></header>
+<main id="app"></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+// ===== Penyimpanan (localStorage). Ganti blok DB ini dengan Firebase/Supabase bila ingin data online. =====
+const ITS=[-7.2819,112.7951],FAC=['AC','WiFi','Laundry','Dapur','Parkir','Kamar mandi dalam','Kasur'];
+const DB={g(k,d){try{return JSON.parse(localStorage.getItem('fk_'+k))??d}catch(e){return d}},s(k,v){try{localStorage.setItem('fk_'+k,JSON.stringify(v))}catch(e){toast('Penyimpanan penuh. Gunakan foto lebih kecil.')}}};
+const seedK=(id,n,j,h,la,ln,al,f,o='o1',p='silver')=>({id,owner:o,nama:n,jenis:j,harga:h,lat:la,lng:ln,alamat:al,fas:f,listrik:150000,air:50000,parkir:100000,cuci:25000,plan:p,status:'terverifikasi',foto:'',rooms:[{n:'Kamar 101',h,ok:true},{n:'Kamar 102',h:h+200000,ok:false}],rev:[{u:'Andi',r:5,t:'Bersih dan dekat kampus.'}]});
+if(!DB.g('users')){
+DB.s('users',[{id:'a1',nama:'Admin FitKos',email:'admin@fitkos.id',pass:'admin123',role:'admin'},{id:'o1',nama:'Bu Dahlia',email:'owner@fitkos.id',pass:'owner123',role:'owner',wa:'081234567890'},{id:'u1',nama:'Andi',email:'user@fitkos.id',pass:'user123',role:'user'}]);
+DB.s('kos',[seedK('k1','Kos Putri Dahlia','Putri',1500000,-7.2915,112.804,'Jl. Keputih Tegal, Sukolilo',['AC','WiFi','Laundry'],'o1','gold'),seedK('k2','Kos Robani','Putra',1500000,-7.279,112.787,'Jl. Gebang Putih, Sukolilo',['AC','WiFi','Parkir']),seedK('k3','Kos Melati','Campur',1200000,-7.265,112.79,'Jl. Mulyorejo, Surabaya',['WiFi','Dapur','Parkir']),seedK('k4','Kos Srikandi','Putri',1400000,-7.294,112.785,'Jl. Klampis Ngasem, Sukolilo',['AC','WiFi','Laundry']),seedK('k5','Kos Seno Indah','Putra',1000000,-7.276,112.77,'Jl. Manyar Kertoarjo, Surabaya',['WiFi','Kasur'])]);
+DB.s('chats',[]);DB.s('favs',{});}
+const PAL=[['#dfe6f5','#c9a97e','#7fa6d9'],['#f1e4d4','#8aa88f','#e8b96a'],['#e5dff0','#b58a8a','#8fb7c9'],['#dcebe6','#c4a574','#d98f7f']];
+function svgPic(k){const h=[...k.id].reduce((a,c)=>a+c.charCodeAt(0),0),p=PAL[h%4];
+const s=`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 260'><rect width='400' height='260' fill='${p[0]}'/><rect y='190' width='400' height='70' fill='${p[1]}' opacity='.55'/><rect x='250' y='40' width='100' height='90' rx='4' fill='#bfe3f7'/><path d='M300 40v90M250 85h100' stroke='#fff' stroke-width='5'/><rect x='40' y='120' width='170' height='80' rx='8' fill='#fff'/><rect x='40' y='150' width='170' height='50' rx='8' fill='${p[2]}'/><rect x='50' y='125' width='50' height='22' rx='8' fill='#f5f5f5'/><rect x='40' y='200' width='8' height='20' fill='#6b4e3a'/><rect x='202' y='200' width='8' height='20' fill='#6b4e3a'/><rect x='300' y='160' width='60' height='60' rx='4' fill='#6b4e3a'/><rect x='310' y='140' width='40' height='20' rx='3' fill='#333'/></svg>`;
+return 'data:image/svg+xml,'+encodeURIComponent(s)}
+// Foto asli: taruh file di folder img/ lalu isi field foto pada data kos, mis. foto:'img/kos-dahlia.jpg'
+const pic=k=>k.foto||svgPic(k);
+const U=()=>DB.g('ses'),rp=n=>'Rp'+Number(n).toLocaleString('id-ID'),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const km=(a,b,c,d)=>{const r=x=>x*Math.PI/180,h=Math.sin(r(c-a)/2)**2+Math.cos(r(a))*Math.cos(r(c))*Math.sin(r(d-b)/2)**2;return 12742*Math.asin(Math.sqrt(h))};
+const jarak=k=>km(k.lat,k.lng,ITS[0],ITS[1]),total=(k,x={parkir:1,cuci:1})=>k.harga+k.listrik+k.air+(x.parkir?k.parkir:0)+(x.cuci?k.cuci:0);
+const menit=k=>Math.max(1,Math.round(jarak(k)/0.25));
+const avg=k=>k.rev.length?(k.rev.reduce((a,b)=>a+b.r,0)/k.rev.length).toFixed(1):'–';
+function toast(t){const e=document.createElement('div');e.className='toast';e.textContent=t;document.body.append(e);setTimeout(()=>e.remove(),2200)}
+let map,F={q:'',jenis:'',max:0,view:'list'},cmp=DB.g('cmp',[]),T='detail',X={parkir:1,cuci:1};
+const tile=m=>L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap',maxZoom:19}).addTo(m);
+const pin=k=>L.divIcon({className:'',html:`<div class="pin ${k.plan=='gold'?'g':''}">${(k.harga/1e6).toFixed(1)}jt</div>`,iconSize:[50,24],iconAnchor:[25,12]});
+function nav(){const u=U(),l=[['#/','Cari kos']];
+if(u?.role=='user')l.push(['#/fav','Favorit'],['#/cmp','Bandingkan ('+cmp.length+')'],['#/inbox','Pesan']);
+if(u?.role=='owner')l.push(['#/owner','Kos saya'],['#/inbox','Pesan']);
+if(u?.role=='admin')l.push(['#/admin','Admin']);
+l.push(u?['#/out','Keluar ('+esc(u.nama.split(' ')[0])+')']:['#/login','Masuk']);
+$nav.innerHTML='<a class="logo" href="#/">Fit<b>Kos</b></a>'+l.map(x=>`<a href="${x[0]}">${x[1]}</a>`).join('')}
+const $nav=document.getElementById('nav'),$app=document.getElementById('app');
+const need=r=>{const u=U();if(!u||(r&&u.role!=r)){location.hash='#/login';return null}return u};
+function route(){if(map){map.remove();map=null}nav();const[,p,a,b]=location.hash.split('/');window.scrollTo(0,0);
+({'':home,undefined:home,kos:()=>detail(a),login,out:()=>{DB.s('ses',null);location.hash='#/'},fav:()=>favs(),cmp:cmpv,owner:()=>owner(a),admin,inbox,chat:()=>chat(a,b)}[p]||home)()}
+addEventListener('hashchange',route);
+// ===== Beranda =====
+function home(){const u=U();
+$app.innerHTML=`<h1>Hai${u?', '+esc(u.nama.split(' ')[0]):''}! Cari kos dekat kampus</h1>
+<div class="card"><input id="q" placeholder="Cari lokasi atau nama kos" value="${esc(F.q)}" aria-label="Cari">
+<div class="row"><select id="j" aria-label="Jenis kos"><option value="">Semua jenis</option><option>Putra</option><option>Putri</option><option>Campur</option></select>
+<select id="mx" aria-label="Harga maksimal"><option value="0">Semua harga</option><option value="1000000">≤ Rp1 jt</option><option value="1300000">≤ Rp1,3 jt</option><option value="1500000">≤ Rp1,5 jt</option></select>
+<div class="n"><button id="vl" class="${F.view=='list'?'':'s'}">Daftar</button> <button id="vm" class="${F.view=='map'?'':'s'}">Peta</button></div></div></div><div id="res"></div>`;
+j.value=F.jenis;mx.value=F.max;
+q.oninput=()=>{F.q=q.value;res()};j.onchange=()=>{F.jenis=j.value;res()};mx.onchange=()=>{F.max=+mx.value;res()};vl.onclick=()=>{F.view='list';home()};vm.onclick=()=>{F.view='map';home()};res()}
+function res(){if(map){map.remove();map=null}
+const ks=DB.g('kos').filter(k=>k.status=='terverifikasi'&&(!F.jenis||k.jenis==F.jenis)&&(!F.max||k.harga<=F.max)&&(k.nama+k.alamat).toLowerCase().includes(F.q.toLowerCase())).sort((a,b)=>(b.plan=='gold')-(a.plan=='gold')||jarak(a)-jarak(b));
+const r=document.getElementById('res');
+if(!ks.length){r.innerHTML='<div class="card">Tidak ada kos yang cocok. Ubah kata kunci atau longgarkan filter harga.</div>';return}
+if(F.view=='map'){r.innerHTML='<p class="mut">'+ks.length+' kos ditemukan. Ketuk harga untuk melihat kos.</p><div id="map"></div>';
+map=L.map('map').setView(ITS,14);tile(map);L.marker(ITS,{title:'ITS'}).addTo(map).bindPopup('<b>Kampus ITS</b>');
+ks.forEach(k=>L.marker([k.lat,k.lng],{icon:pin(k)}).addTo(map).bindPopup(`<b>${esc(k.nama)}</b><br>${rp(k.harga)}/bulan · ${menit(k)} mnt ke ITS<br><a href="#/kos/${k.id}">Lihat detail</a>`));return}
+r.innerHTML='<p class="mut">'+ks.length+' kos ditemukan</p><div class="grid">'+ks.map(card).join('')+'</div>';
+r.querySelectorAll('[data-k]').forEach(e=>e.onclick=ev=>{if(ev.target.closest('button'))return;location.hash='#/kos/'+e.dataset.k});
+r.querySelectorAll('[data-f]').forEach(e=>e.onclick=()=>fav(e.dataset.f))}
+function card(k,i){const f=(DB.g('favs')[U()?.id]||[]).includes(k.id);
+return`<div class="card kos" style="--i:${i||0}" data-k="${k.id}"><div class="ph" style="background-image:url('${pic(k)}')"></div><div class="b"><div class="row"><b>${esc(k.nama)}</b>${k.plan=='gold'?'<span class="tag gold n">Gold</span>':''}<button class="s x n" data-f="${k.id}" aria-label="Favorit">${f?'♥':'♡'}</button></div>
+<div class="mut">${menit(k)} menit ke ITS · ${k.jenis} · ★ ${avg(k)}</div><div class="price">${rp(k.harga)}/bulan</div><div>${k.fas.map(x=>`<span class="tag">${esc(x)}</span>`).join('')}</div></div></div>`}
+function fav(id){const u=U();if(!u||u.role!='user'){toast('Masuk sebagai pencari kos untuk menyimpan favorit');return}
+const f=DB.g('favs'),l=f[u.id]||[];f[u.id]=l.includes(id)?l.filter(x=>x!=id):[...l,id];DB.s('favs',f);route()}
+function favs(){const u=need('user');if(!u)return;const l=DB.g('favs')[u.id]||[],ks=DB.g('kos').filter(k=>l.includes(k.id));
+$app.innerHTML='<h1>Kos favorit</h1>'+(ks.length?'<div class="grid">'+ks.map(card).join('')+'</div>':'<div class="card">Belum ada favorit. Ketuk ♡ pada kos yang kamu suka.</div>');
+$app.querySelectorAll('[data-k]').forEach(e=>e.onclick=ev=>{if(!ev.target.closest('button'))location.hash='#/kos/'+e.dataset.k});$app.querySelectorAll('[data-f]').forEach(e=>e.onclick=()=>fav(e.dataset.f))}
+// ===== Detail =====
+function detail(id){const k=DB.g('kos').find(x=>x.id==id);if(!k){$app.innerHTML='<div class="card">Kos tidak ditemukan.</div>';return}
+const u=U(),ow=DB.g('users').find(x=>x.id==k.owner);
+const body=()=>{if(map){map.remove();map=null}const c=document.getElementById('tb');
+if(T=='detail'){const t=total(k,X);c.innerHTML=`<div class="card"><h2>Informasi biaya</h2><table>
+<tr><td>Harga sewa (bulanan)</td><td>${rp(k.harga)}</td></tr><tr><td>Listrik (estimasi)</td><td>${rp(k.listrik)}</td></tr><tr><td>Air (estimasi)</td><td>${rp(k.air)}</td></tr>
+<tr><td><label><input type="checkbox" id="xp" ${X.parkir?'checked':''} style="width:auto;margin:0"> Parkir mobil (jika membawa)</label></td><td>${rp(k.parkir)}</td></tr>
+<tr><td><label><input type="checkbox" id="xc" ${X.cuci?'checked':''} style="width:auto;margin:0"> Mesin cuci (jika memakai)</label></td><td>${rp(k.cuci)}</td></tr></table>
+<div class="tot"><span>Total estimasi per bulan</span><span>${rp(t)}</span></div></div><div class="card"><h2>Kamar</h2>${k.rooms.map(r=>`<div class="row"><span>${esc(r.n)} · ${rp(r.h)}</span><span class="tag n ${r.ok?'ok':'bad'}">${r.ok?'Tersedia':'Terisi'}</span></div>`).join('')}</div>`;
+xp.onchange=()=>{X.parkir=+xp.checked;body()};xc.onchange=()=>{X.cuci=+xc.checked;body()}}
+if(T=='fas')c.innerHTML=`<div class="card"><h2>Fasilitas</h2>${k.fas.map(x=>`<span class="tag">${esc(x)}</span>`).join('')}</div>`;
+if(T=='lok'){c.innerHTML=`<div class="card"><b>${esc(k.alamat)}</b><div class="mut">${jarak(k).toFixed(1)} km (garis lurus) ke Kampus ITS · sekitar ${menit(k)} menit</div></div><div id="map" class="mini"></div><p><a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${k.lat},${k.lng}">Rute ke kos</a></p>`;
+map=L.map('map').setView([k.lat,k.lng],15);tile(map);L.marker([k.lat,k.lng],{icon:pin(k)}).addTo(map);L.marker(ITS).addTo(map).bindPopup('Kampus ITS');L.polyline([[k.lat,k.lng],ITS],{color:'#f5a31a',dashArray:'6'}).addTo(map)}
+if(T=='rev'){c.innerHTML=`<div class="card">${k.rev.map(r=>`<p><b>${esc(r.u)}</b> ★${r.r}<br>${esc(r.t)}</p>`).join('')||'Belum ada ulasan.'}</div>`+(u?.role=='user'?`<div class="card"><label>Nilai<select id="rr"><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label><label>Ulasan<textarea id="rt" rows="2"></textarea></label><button id="rs">Kirim ulasan</button></div>`:'');
+if(u?.role=='user')rs.onclick=()=>{if(!rt.value.trim())return toast('Tulis ulasan dulu');const ks=DB.g('kos');ks.find(x=>x.id==id).rev.push({u:u.nama,r:+rr.value,t:rt.value.trim()});DB.s('kos',ks);detail(id)}}
+document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==T))};
+$app.innerHTML=`<div class="card kos"><div class="ph" style="height:240px;background-image:url('${pic(k)}')"></div><div class="b"><h1>${esc(k.nama)} ${k.plan=='gold'?'<span class="tag gold">Gold</span>':''}</h1><div class="mut">${esc(k.alamat)} · ${k.jenis} · ★ ${avg(k)} (${k.rev.length} ulasan)</div><div class="price" style="font-size:1.4rem">${rp(k.harga)}/bulan</div>
+<div class="row" style="margin-top:.6rem"><button id="ch">Chat pemilik</button><button class="s" id="ad">Bandingkan</button><button class="s" id="fv">Favorit</button>${ow?.wa?`<a class="btn n" target="_blank" rel="noopener" href="https://wa.me/${ow.wa.replace(/^0/,'62')}">WhatsApp</a>`:''}</div></div></div>
+<div class="tabs">${[['detail','Detail'],['fas','Fasilitas'],['lok','Lokasi'],['rev','Ulasan']].map(x=>`<button data-t="${x[0]}">${x[1]}</button>`).join('')}</div><div id="tb"></div>`;
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{T=b.dataset.t;body()});
+ch.onclick=()=>{if(u?.role!='user')return toast('Masuk sebagai pencari kos untuk chat');location.hash=`#/chat/${k.id}/${u.id}`};
+ad.onclick=()=>{if(cmp.includes(k.id))return toast('Sudah ada di perbandingan');if(cmp.length>=3)return toast('Maksimal 3 kos');cmp.push(k.id);DB.s('cmp',cmp);nav();toast('Ditambahkan ke perbandingan')};
+fv.onclick=()=>fav(k.id);body()}
+function cmpv(){const ks=DB.g('kos').filter(k=>cmp.includes(k.id));
+if(ks.length<2){$app.innerHTML='<h1>Perbandingan kos</h1><div class="card">Pilih minimal 2 kos lewat tombol Bandingkan di halaman detail.</div>';return}
+const sc=k=>total(k)/1e6+jarak(k)*0.5-(+avg(k)||0)*0.1,best=[...ks].sort((a,b)=>sc(a)-sc(b))[0];
+$app.innerHTML=`<h1>Perbandingan kos</h1><div class="card" style="overflow:auto"><table><tr><th>Kriteria</th>${ks.map(k=>`<th>${esc(k.nama)}</th>`).join('')}</tr>
+<tr><td>Harga sewa</td>${ks.map(k=>`<td>${rp(k.harga)}</td>`).join('')}</tr><tr><td>Total estimasi</td>${ks.map(k=>`<td>${rp(total(k))}</td>`).join('')}</tr><tr><td>Jarak ke kampus</td>${ks.map(k=>`<td>${jarak(k).toFixed(1)} km</td>`).join('')}</tr>
+<tr><td>Fasilitas</td>${ks.map(k=>`<td>${k.fas.join(', ')}</td>`).join('')}</tr><tr><td>Rating</td>${ks.map(k=>`<td>★ ${avg(k)}</td>`).join('')}</tr></table></div>
+<div class="card" style="border-color:var(--amb)"><b>Rekomendasi: ${esc(best.nama)}</b><div class="mut">Pilihan terbaik berdasarkan total biaya, jarak, dan rating.</div></div><button class="s" id="rc">Kosongkan perbandingan</button>`;
+rc.onclick=()=>{cmp=[];DB.s('cmp',cmp);route()}}
+// ===== Login / daftar =====
+function login(){let reg=false;const draw=()=>{$app.innerHTML=`<div class="card" style="max-width:420px;margin:auto"><h1>${reg?'Daftar akun':'Masuk ke FitKos'}</h1>
+${reg?'<label>Nama lengkap<input id="nm"></label><label>Nomor WhatsApp<input id="wa" inputmode="tel"></label><label>Jenis akun<select id="ro"><option value="user">Pencari kos</option><option value="owner">Pemilik / pengelola kos</option></select></label>':''}
+<label>Email<input id="em" type="email"></label><label>Kata sandi<input id="pw" type="password"></label><button id="go">${reg?'Daftar':'Masuk'}</button> <button class="s" id="sw">${reg?'Sudah punya akun':'Buat akun baru'}</button>
+<p class="mut">Akun demo: admin@fitkos.id / admin123 · owner@fitkos.id / owner123 · user@fitkos.id / user123</p></div>`;
+sw.onclick=()=>{reg=!reg;draw()};
+go.onclick=()=>{const us=DB.g('users'),e=em.value.trim().toLowerCase();
+if(reg){if(!nm.value.trim()||!e||pw.value.length<6)return toast('Lengkapi data; sandi minimal 6 karakter');if(us.some(x=>x.email==e))return toast('Email sudah terdaftar');
+const n={id:'u'+Date.now(),nama:nm.value.trim(),email:e,pass:pw.value,role:ro.value,wa:wa.value.trim()};us.push(n);DB.s('users',us);DB.s('ses',n)}
+else{const x=us.find(x=>x.email==e&&x.pass==pw.value);if(!x)return toast('Email atau kata sandi salah');DB.s('ses',x)}
+const r=U().role;location.hash=r=='owner'?'#/owner':r=='admin'?'#/admin':'#/'}};draw()}
+// ===== Pemilik =====
+function owner(a){const u=need('owner');if(!u)return;if(a=='add')return form(u);
+const ks=DB.g('kos').filter(k=>k.owner==u.id);
+$app.innerHTML=`<h1>Kos saya</h1><p><a class="btn" href="#/owner/add">Tambah kos</a></p>`+(ks.map(k=>`<div class="card"><div class="row"><b>${esc(k.nama)}</b><span class="tag n ${k.status=='terverifikasi'?'ok':'bad'}">${k.status}</span><span class="tag n ${k.plan=='gold'?'gold':''}">${k.plan}</span></div>
+<div class="mut">${esc(k.alamat)} · ${rp(k.harga)}</div>${k.rooms.map((r,i)=>`<div class="row"><span>${esc(r.n)} · ${rp(r.h)}</span><button class="s x n" data-t="${k.id}|${i}">${r.ok?'Tersedia':'Terisi'}</button></div>`).join('')}
+<div class="row" style="margin-top:.5rem"><input placeholder="Nama kamar" id="rn${k.id}"><input placeholder="Harga" type="number" id="rh${k.id}"><button class="x n" data-a="${k.id}">Tambah kamar</button></div>
+<div class="row"><button class="s x n" data-p="${k.id}">${k.plan=='gold'?'Turun ke Silver (Rp50.000)':'Upgrade ke Gold (Rp150.000)'}</button><button class="d x n" data-d="${k.id}">Hapus</button></div></div>`).join('')||'<div class="card">Belum ada kos. Tambahkan kos pertamamu agar muncul di pencarian setelah diverifikasi admin.</div>');
+const upd=f=>{const l=DB.g('kos');f(l);DB.s('kos',l);owner()};
+$app.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{const[i,n]=b.dataset.t.split('|');upd(l=>{const r=l.find(x=>x.id==i).rooms[n];r.ok=!r.ok})});
+$app.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{const i=b.dataset.a,n=document.getElementById('rn'+i).value.trim(),h=+document.getElementById('rh'+i).value;if(!n||!h)return toast('Isi nama dan harga kamar');upd(l=>l.find(x=>x.id==i).rooms.push({n,h,ok:true}))});
+$app.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>upd(l=>{const k=l.find(x=>x.id==b.dataset.p);k.plan=k.plan=='gold'?'silver':'gold'}));
+$app.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{if(confirm('Hapus kos ini?'))upd(l=>l.splice(l.findIndex(x=>x.id==b.dataset.d),1))})}
+function form(u){let pos=[...ITS],foto='';
+$app.innerHTML=`<h1>Tambah kos</h1><div class="card"><label>Nama kos<input id="n" placeholder="Contoh: Kos Putri Melati"></label><div class="row"><label>Jenis<select id="j"><option>Putra</option><option>Putri</option><option>Campur</option></select></label><label>Harga sewa / bulan<input id="h" type="number"></label></div>
+<label>Alamat lengkap<input id="al"></label><label>Fasilitas</label><div>${FAC.map(f=>`<label class="tag"><input type="checkbox" value="${f}" style="width:auto;margin:0 .3rem 0 0">${f}</label>`).join('')}</div>
+<div class="row"><label>Listrik (est.)<input id="li" type="number" value="150000"></label><label>Air (est.)<input id="ai" type="number" value="50000"></label><label>Parkir mobil<input id="pa" type="number" value="100000"></label><label>Mesin cuci<input id="cu" type="number" value="25000"></label></div>
+<label>Lokasi: ketuk peta untuk menaruh pin</label><div id="map" class="mini"></div><label style="margin-top:.7rem">Foto kos<input id="f" type="file" accept="image/*"></label><button id="sv">Simpan kos</button></div>`;
+map=L.map('map').setView(ITS,14);tile(map);const mk=L.marker(pos,{draggable:true}).addTo(map);map.on('click',e=>mk.setLatLng(e.latlng));
+f.onchange=()=>{const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas'),s=Math.min(1,700/im.width);c.width=im.width*s;c.height=im.height*s;c.getContext('2d').drawImage(im,0,0,c.width,c.height);foto=c.toDataURL('image/jpeg',.7)};im.src=r.result};r.readAsDataURL(f.files[0])};
+sv.onclick=()=>{if(!n.value.trim()||!+h.value||!al.value.trim())return toast('Isi nama, harga, dan alamat');const p=mk.getLatLng(),ks=DB.g('kos'),H=+h.value;
+ks.push({id:'k'+Date.now(),owner:u.id,nama:n.value.trim(),jenis:j.value,harga:H,lat:p.lat,lng:p.lng,alamat:al.value.trim(),fas:[...$app.querySelectorAll('input[type=checkbox]:checked')].map(x=>x.value),listrik:+li.value,air:+ai.value,parkir:+pa.value,cuci:+cu.value,plan:'silver',status:'menunggu',foto,rooms:[{n:'Kamar 1',h:H,ok:true}],rev:[]});
+DB.s('kos',ks);toast('Tersimpan. Menunggu verifikasi admin');location.hash='#/owner'}}
+// ===== Chat =====
+function inbox(){const u=need();if(!u)return;const ch=DB.g('chats'),ks=DB.g('kos'),us=DB.g('users');
+const th=[...new Map(ch.filter(c=>u.role=='user'?c.uid==u.id:ks.find(k=>k.id==c.kid)?.owner==u.id).map(c=>[c.kid+'/'+c.uid,c])).values()];
+$app.innerHTML='<h1>Pesan</h1>'+(th.map(c=>`<a class="card" style="display:block;text-decoration:none;color:inherit" href="#/chat/${c.kid}/${c.uid}"><b>${esc(ks.find(k=>k.id==c.kid)?.nama)}</b> · ${esc(us.find(x=>x.id==c.uid)?.nama)}</a>`).join('')||'<div class="card">Belum ada percakapan. Mulai dari tombol Chat pemilik di halaman kos.</div>')}
+function chat(kid,uid){const u=need();if(!u)return;const k=DB.g('kos').find(x=>x.id==kid);
+const draw=()=>{const m=DB.g('chats').filter(c=>c.kid==kid&&c.uid==uid);
+$app.innerHTML=`<h1>${esc(k?.nama)}</h1><div class="card"><div class="chat">${m.map(c=>`<div class="m ${c.from==u.role?'me':''}">${esc(c.text)}</div>`).join('')||'<span class="mut">Tulis pesan pertama, misalnya: Halo, apakah kamar masih ada yang kosong?</span>'}</div>
+<div class="row"><input id="t" placeholder="Ketik pesan"><button class="n" id="s">Kirim</button></div></div>`;
+s.onclick=()=>{if(!t.value.trim())return;const l=DB.g('chats');l.push({kid,uid,from:u.role,text:t.value.trim(),t:Date.now()});DB.s('chats',l);draw()};t.onkeydown=e=>{if(e.key=='Enter')s.click()}};draw()}
+// ===== Admin =====
+function admin(){const u=need('admin');if(!u)return;const us=DB.g('users'),ks=DB.g('kos');
+$app.innerHTML=`<h1>Dasbor admin</h1><div class="grid"><div class="card"><div class="price" style="font-size:1.6rem">${us.length}</div>Pengguna</div><div class="card"><div class="price" style="font-size:1.6rem">${ks.length}</div>Kos terdaftar</div><div class="card"><div class="price" style="font-size:1.6rem">${ks.filter(k=>k.status=='menunggu').length}</div>Menunggu verifikasi</div></div>
+<h2>Kos</h2><div class="card" style="overflow:auto"><table>${ks.map(k=>`<tr><td><b>${esc(k.nama)}</b><br><span class="mut">${esc(k.alamat)}</span></td><td>${k.status}</td><td><button class="x" data-v="${k.id}">${k.status=='terverifikasi'?'Cabut':'Verifikasi'}</button> <button class="d x" data-k="${k.id}">Hapus</button></td></tr>`).join('')}</table></div>
+<h2>Pengguna</h2><div class="card" style="overflow:auto"><table>${us.map(x=>`<tr><td>${esc(x.nama)}<br><span class="mut">${esc(x.email)}</span></td><td>${x.role}</td><td>${x.role=='admin'?'':`<button class="d x" data-u="${x.id}">Hapus</button>`}</td></tr>`).join('')}</table></div>`;
+const upd=(key,f)=>{const l=DB.g(key);f(l);DB.s(key,l);admin()};
+$app.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>upd('kos',l=>{const k=l.find(x=>x.id==b.dataset.v);k.status=k.status=='terverifikasi'?'menunggu':'terverifikasi'}));
+$app.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>confirm('Hapus kos?')&&upd('kos',l=>l.splice(l.findIndex(x=>x.id==b.dataset.k),1)));
+$app.querySelectorAll('[data-u]').forEach(b=>b.onclick=()=>confirm('Hapus pengguna?')&&upd('users',l=>l.splice(l.findIndex(x=>x.id==b.dataset.u),1)))}
+route();
+</script>
+</body>
+</html>
